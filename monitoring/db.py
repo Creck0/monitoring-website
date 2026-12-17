@@ -8,6 +8,7 @@ dan helper koneksi.
 import os
 import sqlite3
 from datetime import datetime
+import secrets
 
 from werkzeug.security import generate_password_hash
 
@@ -15,13 +16,19 @@ BASE_DIR = os.path.dirname(
     os.path.dirname(os.path.abspath(__file__))
 )
 
-DATABASE = os.path.join(BASE_DIR, "monitoring.db")
+# Lokasi database bisa diganti lewat environment variable NETMON_DB
+# (dipakai mis. untuk database demo agar data asli tidak tersentuh).
+DATABASE = os.environ.get("NETMON_DB") or os.path.join(
+    BASE_DIR, "monitoring.db"
+)
 
 DEFAULT_ADMIN_USERNAME = "admin"
 # Password awal bisa ditentukan lewat environment variable ADMIN_PASSWORD
 # (dipakai hanya saat akun admin pertama dibuat).
-DEFAULT_ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD") or "admin123"
-USING_DEFAULT_PASSWORD = not os.environ.get("ADMIN_PASSWORD")
+
+_env_password = os.environ.get("ADMIN_PASSWORD")
+USING_DEFAULT_PASSWORD = not _env_password
+DEFAULT_ADMIN_PASSWORD = _env_password or secrets.token_urlsafe(12)
 
 
 def current_time():

@@ -14,6 +14,16 @@ import sqlite3
 import threading
 from datetime import datetime
 from functools import wraps
+from urllib.parse import urlparse
+
+# Muat file .env (bila ada) SEBELUM modul monitoring diimpor, karena
+# modul tersebut membaca environment variable saat di-import.
+try:
+    from dotenv import load_dotenv
+
+    load_dotenv(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env"))
+except ImportError:
+    pass
 
 from flask import (
     Flask,
@@ -32,7 +42,9 @@ from monitoring import contacts, notifier, reports
 from monitoring.db import current_time, get_db, init_database
 from monitoring.diagnostics import area_summary, diagnose, hotspots
 from monitoring.monitor import MONITOR_INTERVAL, monitoring_loop
-from monitoring.pinger import LATENCY_NORMAL, LATENCY_SLOW, is_valid_ip
+from monitoring.pinger import (
+    LATENCY_NORMAL, LATENCY_SLOW, SIMULATE, is_valid_ip,
+)
 from monitoring.tracer import last_trace, trace_device
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -43,9 +55,9 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 HOST = os.environ.get("NETMON_HOST", "0.0.0.0")
 
 try:
-    PORT = int(os.environ.get("NETMON_PORT", "80"))
+    PORT = int(os.environ.get("NETMON_PORT", "5000"))
 except ValueError:
-    PORT = 80
+    PORT = 5000
 
 
 def _load_secret_key():
@@ -123,6 +135,29 @@ def login_required(view_function):
     return wrapped
 
 
+def _safe_next(target):
+    """
+    Terima tujuan redirect hanya bila berupa path internal ("/halaman").
+    Menolak URL absolut ("https://..."), skema-relatif ("//host") dan
+    varian backslash, agar login tidak bisa dipakai untuk open redirect.
+    """
+
+    default = url_for("index")
+
+    if not target or not isinstance(target, str):
+        return default
+
+    if not target.startswith("/") or target.startswith(("//", "/\\")):
+        return default
+
+    parsed = urlparse(target)
+
+    if parsed.scheme or parsed.netloc:
+        return default
+
+    return target
+
+
 @app.route("/login", methods=["GET", "POST"])
 def login():
     if request.method == "GET":
@@ -171,10 +206,8 @@ def login():
 
         return render_template("login.html", error=error)
 
-    next_url = (
-        request.args.get("next")
-        or data.get("next")
-        or url_for("index")
+    next_url = _safe_next(
+        request.args.get("next") or data.get("next")
     )
 
     if wants_json:
@@ -237,6 +270,7 @@ def index():
         interval=MONITOR_INTERVAL,
         latency_normal=LATENCY_NORMAL,
         latency_slow=LATENCY_SLOW,
+        simulation=SIMULATE,
         username=session.get("username", ""),
     )
 
@@ -501,6 +535,10 @@ def get_summary():
         "online": count("WHERE status = 'ONLINE'"),
         "slow": count("WHERE status = 'SLOW'"),
         "offline": count("WHERE status = 'OFFLINE'"),
+        "unknown": count(
+            "WHERE status IS NULL OR status NOT IN "
+            "('ONLINE','SLOW','OFFLINE')"
+        ),
     }
 
     connection.close()
@@ -630,7 +668,8 @@ def get_all_logs():
                devices.location, devices.ip_address,
                devices.building, devices.floor, devices.room,
                monitoring_logs.status, monitoring_logs.latency,
-               monitoring_logs.packet_loss, monitoring_logs.checked_at
+               monitoring_logs.packet_loss, monitoring_logs.jitter,
+               monitoring_logs.checked_at
         FROM monitoring_logs
         JOIN devices ON monitoring_logs.device_id = devices.id
         {condition}
@@ -1030,6 +1069,10 @@ if __name__ == "__main__":
     print(f"Dashboard           : http://{HOST}:{PORT}")
     print(f"Interval monitoring : {MONITOR_INTERVAL} detik")
     print(f"Batas latency normal: {LATENCY_NORMAL} ms")
+
+    if SIMULATE:
+        print("[SIMULASI] Ping dan traceroute memakai data simulasi "
+              "(bukan jaringan nyata).")
     print("")
     print("Tekan CTRL+C untuk menghentikan server.")
     print("")

@@ -1,0 +1,15 @@
+# Database & rahasia (berisi token Telegram, akun, riwayat)
+*.db
+*.db-wal
+*.db-shm
+secret.key
+
+# Python
+__pycache__/
+*.pyc
+venv/
+.venv/
+.pytest_cache/
+
+# Konfigurasi lokal (rahasia)
+.env

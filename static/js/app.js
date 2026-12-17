@@ -820,6 +820,9 @@ createApp({
         return {
             interval: config.interval || 10,
             username: config.username || "pengguna",
+            latencyNormal: config.latencyNormal ?? 30,
+            latencySlow: config.latencySlow ?? 100,
+            simulation: !!config.simulation,
             view, sidebarOpen, theme, devices, summary, spots, areas, logs,
             toasts, loading, search, logFilter, alertOn, showForm, editing,
             form, detail, detailLogs, detailDiagnosis, trace, tracing,

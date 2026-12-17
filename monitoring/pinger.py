@@ -33,6 +33,13 @@ PING_COUNT = 4
 
 IS_WINDOWS = platform.system().lower() == "windows"
 
+# Mode simulasi (NETMON_SIMULATE=1): ping dan traceroute tidak dijalankan
+# ke jaringan, melainkan diambil dari skenario di monitoring/simulation.py.
+# Dipakai untuk demo, dokumentasi, dan pengujian tanpa perangkat fisik.
+SIMULATE = os.environ.get("NETMON_SIMULATE", "").strip().lower() in (
+    "1", "true", "yes", "ya",
+)
+
 RTT_PATTERN = re.compile(
     r"(?:time|waktu)[=<]\s*([\d.,]+)\s*ms",
     re.IGNORECASE,
@@ -86,28 +93,38 @@ def ping_device(ip_address):
         print(f"[PING SKIP] IP tidak valid: {ip_address!r}")
         return empty
 
-    try:
-        result = subprocess.run(
-            _build_command(ip_address),
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            timeout=PING_COUNT * 2 + 4,
-        )
+    if SIMULATE:
+        from .simulation import simulated_samples
 
-    except Exception as error:
-        print(f"[PING ERROR] {ip_address}: {error}")
-        return empty
+        samples = simulated_samples(ip_address, PING_COUNT)
 
-    output = (result.stdout or "") + (result.stderr or "")
+    else:
+        try:
+            result = subprocess.run(
+                _build_command(ip_address),
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                timeout=PING_COUNT * 2 + 4,
+            )
 
-    samples = [
-        float(value.replace(",", "."))
-        for value in RTT_PATTERN.findall(output)
-    ]
+        except Exception as error:
+            print(f"[PING ERROR] {ip_address}: {error}")
+            return empty
+
+        output = (result.stdout or "") + (result.stderr or "")
+
+        samples = [
+            float(value.replace(",", "."))
+            for value in RTT_PATTERN.findall(output)
+        ]
 
     if not samples:
         return empty
+
+    # Balasan ganda (DUP!) bisa membuat jumlah sampel melebihi PING_COUNT;
+    # batasi agar packet loss tidak pernah bernilai negatif.
+    samples = samples[:PING_COUNT]
 
     received = len(samples)
 

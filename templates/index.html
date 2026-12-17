@@ -131,6 +131,9 @@
             <p>
                 Pemeriksaan otomatis setiap {{ interval }} detik ·
                 pembaruan terakhir {{ summary.updated_at || '-' }}
+                <span v-if="simulation" class="chip sim-chip">
+                    MODE SIMULASI · data demo
+                </span>
             </p>
         </div>
 
@@ -161,7 +164,7 @@
                 <div>
                     <span>Lambat</span>
                     <strong>{{ summary.slow || 0 }}</strong>
-                    <small>Di atas batas wajar</small>
+                    <small>Latency &gt; {{ latencyNormal }} ms atau ada packet loss</small>
                 </div>
             </div>
 
@@ -170,7 +173,7 @@
                 <div>
                     <span>Terputus</span>
                     <strong>{{ summary.offline || 0 }}</strong>
-                    <small>Perlu penanganan</small>
+                    <small>Tidak terjangkau atau loss ≥ 50%</small>
                 </div>
             </div>
 
@@ -179,10 +182,71 @@
                 <div>
                     <span>Total Perangkat</span>
                     <strong>{{ summary.total || 0 }}</strong>
-                    <small>Kesehatan jaringan {{ healthScore }}%</small>
+                    <small>
+                        Kesehatan jaringan {{ healthScore }}%
+                        <template v-if="summary.unknown">
+                            · {{ summary.unknown }} belum dicek
+                        </template>
+                    </small>
                 </div>
             </div>
         </div>
+
+        <section class="panel legend-panel">
+            <div class="panel-header">
+                <div>
+                    <h2>Indikator Status Perangkat</h2>
+                    <p>
+                        Status ditentukan dari 4 paket ping per pemeriksaan.
+                        Ambang dapat diubah lewat konfigurasi.
+                    </p>
+                </div>
+            </div>
+            <div class="panel-body legend-grid">
+                <div class="legend-item">
+                    <span class="status-badge" :class="statusClass('ONLINE')">
+                        <span class="small-dot"></span>{{ statusText('ONLINE') }}
+                    </span>
+                    <p>
+                        Dapat dijangkau, latency ≤ {{ latencyNormal }} ms,
+                        dan tidak ada packet loss.
+                    </p>
+                </div>
+                <div class="legend-item">
+                    <span class="status-badge" :class="statusClass('SLOW')">
+                        <span class="small-dot"></span>{{ statusText('SLOW') }}
+                    </span>
+                    <p>
+                        Dapat dijangkau, tetapi latency &gt; {{ latencyNormal }} ms
+                        (termasuk &gt; {{ latencySlow }} ms) atau ada packet loss
+                        di bawah 50%.
+                    </p>
+                </div>
+                <div class="legend-item">
+                    <span class="status-badge" :class="statusClass('OFFLINE')">
+                        <span class="small-dot"></span>{{ statusText('OFFLINE') }}
+                    </span>
+                    <p>
+                        Tidak membalas ping sama sekali atau packet loss
+                        ≥ 50% (2 dari 4 paket hilang).
+                    </p>
+                </div>
+                <div class="legend-item">
+                    <span class="status-badge" :class="statusClass('UNKNOWN')">
+                        <span class="small-dot"></span>{{ statusText('UNKNOWN') }}
+                    </span>
+                    <p>
+                        Perangkat baru ditambahkan dan belum pernah diperiksa.
+                    </p>
+                </div>
+            </div>
+            <div class="legend-note">
+                Jitter (simpangan baku RTT) ditampilkan sebagai informasi
+                kestabilan dan tidak dipakai langsung untuk menentukan status.
+                Notifikasi Telegram dikirim setelah perubahan status bertahan
+                2 pemeriksaan berturut-turut.
+            </div>
+        </section>
 
         <section class="panel">
             <div class="panel-header">
@@ -261,6 +325,7 @@
                         <th>Normal</th>
                         <th>Lambat</th>
                         <th>Terputus</th>
+                        <th>Belum dicek</th>
                         <th>Latency Rata-rata</th>
                         <th style="min-width:170px">Kesehatan</th>
                     </tr>
@@ -273,6 +338,7 @@
                         <td class="text-ok">{{ area.online }}</td>
                         <td class="text-warn">{{ area.slow }}</td>
                         <td class="text-danger">{{ area.offline }}</td>
+                        <td>{{ area.unknown }}</td>
                         <td>{{ formatMs(area.avg_latency) }}</td>
                         <td>
                             <div class="progress">
@@ -289,7 +355,7 @@
                         </td>
                     </tr>
                     <tr v-if="!areas.length">
-                        <td colspan="8" class="empty">
+                        <td colspan="9" class="empty">
                             Belum ada data area.
                         </td>
                     </tr>
@@ -370,6 +436,10 @@
                             <strong>{{ spot.packet_loss ?? 0 }}%</strong>
                         </div>
                         <div class="detail-item">
+                            <span>〰️ Jitter</span>
+                            <strong>{{ formatMs(spot.jitter) }}</strong>
+                        </div>
+                        <div class="detail-item">
                             <span>🕐 Dicek</span>
                             <strong>{{ spot.checked_at || '-' }}</strong>
                         </div>
@@ -425,6 +495,7 @@
                         <th>Status</th>
                         <th>Latency</th>
                         <th>Loss</th>
+                        <th>Jitter</th>
                         <th>Induk</th>
                         <th>Terakhir Dicek</th>
                         <th>Aksi</th>
@@ -467,6 +538,7 @@
                             </span>
                         </td>
                         <td>{{ device.packet_loss ?? 0 }}%</td>
+                        <td>{{ formatMs(device.jitter) }}</td>
                         <td>{{ device.parent_location || '—' }}</td>
                         <td>{{ device.checked_at || '-' }}</td>
                         <td>
@@ -529,6 +601,7 @@
                         <th>Status</th>
                         <th>Latency</th>
                         <th>Packet Loss</th>
+                        <th>Jitter</th>
                     </tr>
                     </thead>
                     <tbody>
@@ -550,9 +623,10 @@
                         </td>
                         <td>{{ formatMs(log.latency) }}</td>
                         <td>{{ log.packet_loss ?? 0 }}%</td>
+                        <td>{{ formatMs(log.jitter) }}</td>
                     </tr>
                     <tr v-if="!logs.length">
-                        <td colspan="7" class="empty">Belum ada riwayat.</td>
+                        <td colspan="8" class="empty">Belum ada riwayat.</td>
                     </tr>
                     </tbody>
                 </table>
@@ -1269,7 +1343,8 @@
         interval: {{ interval }},
         username: "{{ username }}",
         latencyNormal: {{ latency_normal }},
-        latencySlow: {{ latency_slow }}
+        latencySlow: {{ latency_slow }},
+        simulation: {{ 'true' if simulation else 'false' }}
     };
 </script>
 

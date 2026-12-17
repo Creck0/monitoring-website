@@ -56,7 +56,7 @@ def _siblings(connection, device):
     if device["building"]:
         return connection.execute(
             "SELECT id, location, status FROM devices "
-            "WHERE building = ? AND id != ?",
+            "WHERE building = ? AND id != ? AND parent_id IS NULL",
             (device["building"], device["id"]),
         ).fetchall()
 
@@ -176,6 +176,23 @@ def _stats(logs):
 def _analyse(device, logs, siblings, parent, trace):
     status = device["status"] or "UNKNOWN"
     stats = _stats(logs)
+
+    # Perangkat yang baru ditambahkan belum pernah diperiksa; jangan
+    # disimpulkan "normal" hanya karena tidak ada data gangguan.
+    if status == "UNKNOWN":
+        return _result(
+            "UNKNOWN",
+            "Belum diperiksa",
+            "Perangkat baru ditambahkan dan belum pernah diperiksa, "
+            "sehingga kondisinya belum dapat dianalisa.",
+            "NONE",
+            0,
+            [
+                "Tunggu satu siklus pemeriksaan otomatis selesai.",
+                "Pastikan alamat IP perangkat sudah benar.",
+            ],
+            stats,
+        )
 
     sibling_down = [
         sibling for sibling in siblings
@@ -579,6 +596,8 @@ def area_summary():
             SUM(CASE WHEN status = 'ONLINE'  THEN 1 ELSE 0 END) AS online,
             SUM(CASE WHEN status = 'SLOW'    THEN 1 ELSE 0 END) AS slow,
             SUM(CASE WHEN status = 'OFFLINE' THEN 1 ELSE 0 END) AS offline,
+            SUM(CASE WHEN status IN ('ONLINE','SLOW','OFFLINE')
+                     THEN 0 ELSE 1 END) AS unknown,
             AVG(latency) AS avg_latency
         FROM devices
         GROUP BY area, lantai
@@ -596,6 +615,7 @@ def area_summary():
             "online": row["online"],
             "slow": row["slow"],
             "offline": row["offline"],
+            "unknown": row["unknown"],
             "avg_latency": (
                 round(row["avg_latency"], 2)
                 if row["avg_latency"] is not None
